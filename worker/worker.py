@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 import redis.asyncio as aioredis
-from arq import cron
 from arq.connections import RedisSettings
 
 from app.config import settings

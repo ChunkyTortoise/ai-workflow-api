@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import pytest
-import pytest_asyncio
 from httpx import AsyncClient
 
-from tests.conftest import CONDITION_WORKFLOW_YAML, MINIMAL_WORKFLOW_YAML, SAMPLE_WORKFLOW_YAML
+from tests.conftest import MINIMAL_WORKFLOW_YAML, SAMPLE_WORKFLOW_YAML
 
 
 # === Workflow CRUD Routes ===

@@ -1,7 +1,6 @@
 """Tests for application configuration."""
 from __future__ import annotations
 
-import pytest
 
 from app.config import Settings
 
