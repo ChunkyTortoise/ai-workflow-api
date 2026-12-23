@@ -34,6 +34,8 @@ def is_public(address: IPAddress) -> bool:
             return is_public(address.sixtofour)
         if address in _NAT64:
             return is_public(ipaddress.IPv4Address(int(address) & 0xFFFFFFFF))
+        if address.is_site_local:  # fec0::/10, retired but still private
+            return False
     return (
         address.is_global
         and not address.is_multicast

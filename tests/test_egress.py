@@ -47,6 +47,7 @@ async def run(recorder, config, context=None, **client_options):
         "http://[::1]/",
         "http://[fe80::1]/",
         "http://[fd00:ec2::254]/",
+        "http://[fec0::1]/",
         "http://[::ffff:127.0.0.1]/",
         "http://[64:ff9b::a9fe:a9fe]/",
         "http://[2002:7f00:1::]/",
@@ -86,6 +87,27 @@ async def test_next_checked_address_is_tried_when_one_refuses(dns):
         return httpx.Response(200, json={})
 
     assert (await run(Recorder(respond), {"url": "http://two.test/"}))["status_code"] == 200
+
+
+@pytest.mark.parametrize("dead", [1, 2])
+async def test_next_checked_address_is_tried_when_one_never_answers(dns, dead):
+    addresses = [f"93.184.215.{n}" for n in range(14, 15 + dead)]
+    dns["silent.test"] = addresses
+
+    async def respond(request):
+        if request.url.host != addresses[-1]:
+            await asyncio.sleep(request.extensions["timeout"]["connect"])
+            raise httpx.ConnectTimeout("no answer")
+        return httpx.Response(200, json={})
+
+    result = await run(respond, {"url": "http://silent.test/", "timeout": 0.6})
+    assert result["status_code"] == 200
+
+
+async def test_a_single_address_gets_the_whole_timeout_to_connect(dns):
+    recorder = Recorder()
+    await run(recorder, {"url": "http://example.com/", "timeout": 7})
+    assert recorder.requests[0].extensions["timeout"]["connect"] == 7
 
 
 @pytest.mark.parametrize("entry", ["localhost:8000", "localhost"])

@@ -131,6 +131,8 @@ class HTTPNode:
         try:
             async with asyncio.timeout(timeout):
                 addresses = await checked_addresses(url)
+                # Share the deadline, or one address that never answers uses all of it.
+                connect_timeout = timeout / len(addresses or [None])
                 response = await _send(
                     client,
                     method,
@@ -139,7 +141,7 @@ class HTTPNode:
                     headers,
                     content=body if isinstance(body, str) else None,
                     json=body if isinstance(body, dict) else None,
-                    timeout=timeout,
+                    timeout=httpx.Timeout(timeout, connect=connect_timeout),
                 )
                 try:
                     content = await _read_capped(response)

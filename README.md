@@ -141,7 +141,7 @@ marked `failed`. After 5 attempts ARQ gives up and the run stays `running`.
 ## Development
 
 ```bash
-pytest tests/ --cov=app   # 230 tests, no Redis or API key needed; CI requires 75% coverage
+pytest tests/ --cov=app   # 234 tests, no Redis or API key needed; CI requires 75% coverage
 ruff check app/
 mypy app/ --ignore-missing-imports
 ```
