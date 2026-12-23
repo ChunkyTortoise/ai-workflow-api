@@ -21,6 +21,12 @@ class Settings(BaseSettings):
     api_key: str = ""
     auth_disabled: bool = False
 
+    # Outbound requests made by the http node. Hosts listed here ("host" or "host:port")
+    # skip the public-address check, e.g. '["localhost:8000"]'.
+    http_allowed_hosts: List[str] = []
+    http_max_response_bytes: int = 1_000_000
+    http_max_timeout_seconds: float = 30.0
+
     # API
     cors_origins: List[str] = ["http://localhost:3000"]
     log_level: str = "INFO"

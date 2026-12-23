@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   redis:
     image: redis:7-alpine
@@ -30,6 +28,8 @@ services:
       context: .
       dockerfile: Dockerfile
     command: python -m arq worker.worker.WorkerSettings
+    # Share the API's network so localhost:8000 in the demo workflow reaches the API.
+    network_mode: "service:api"
     env_file: .env
     environment:
       - DATABASE_URL=sqlite+aiosqlite:///./workflow.db

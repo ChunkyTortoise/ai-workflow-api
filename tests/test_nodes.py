@@ -1,10 +1,12 @@
 """Tests for individual node types."""
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 
+from app.config import settings
 from app.services.nodes.condition import ConditionNode, _evaluate_condition, _resolve_value
 from app.services.nodes.http import HTTPNode
 from app.services.nodes.llm import LLMNode
@@ -250,19 +252,15 @@ class TestConditionNode:
 # === HTTPNode Tests ===
 
 
+def _client(handler) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+@pytest.mark.usefixtures("dns")
 class TestHTTPNode:
     @pytest.mark.asyncio
     async def test_http_node_get(self):
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {"result": "ok"}
-        mock_response.headers = {"content-type": "application/json"}
-
-        mock_client = AsyncMock()
-        mock_client.request = AsyncMock(return_value=mock_response)
-        mock_client.aclose = AsyncMock()
-
-        node = HTTPNode(client=mock_client)
+        node = HTTPNode(client=_client(lambda r: httpx.Response(200, json={"result": "ok"})))
         result = await node.execute(
             {"url": "https://example.com/api", "method": "GET"},
             {},
@@ -272,15 +270,7 @@ class TestHTTPNode:
 
     @pytest.mark.asyncio
     async def test_http_node_post(self):
-        mock_response = MagicMock()
-        mock_response.status_code = 201
-        mock_response.json.return_value = {"id": "123"}
-        mock_response.headers = {}
-
-        mock_client = AsyncMock()
-        mock_client.request = AsyncMock(return_value=mock_response)
-
-        node = HTTPNode(client=mock_client)
+        node = HTTPNode(client=_client(lambda r: httpx.Response(201, json={"id": "123"})))
         result = await node.execute(
             {"url": "https://example.com/api", "method": "POST", "body": {"name": "test"}},
             {},
@@ -288,31 +278,26 @@ class TestHTTPNode:
         assert result["status_code"] == 201
 
     @pytest.mark.asyncio
-    async def test_http_node_resolves_url(self):
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {}
-        mock_response.headers = {}
-
-        mock_client = AsyncMock()
-        mock_client.request = AsyncMock(return_value=mock_response)
-
-        node = HTTPNode(client=mock_client)
-        await node.execute(
-            {"url": "{trigger.body.url}", "method": "GET"},
-            {"trigger": {"body": {"url": "https://resolved.com"}}},
-        )
-        call_args = mock_client.request.call_args
+    async def test_http_node_resolves_url(self, monkeypatch):
+        # Allowlisted, so the node connects by name and the URL is not rewritten to an
+        # address. Address pinning is covered in tests/test_egress.py.
+        monkeypatch.setattr(settings, "http_allowed_hosts", ["resolved.com"])
+        client = _client(lambda r: httpx.Response(200, json={}))
+        node = HTTPNode(client=client)
+        with patch.object(client, "build_request", wraps=client.build_request) as build:
+            await node.execute(
+                {"url": "{trigger.body.url}", "method": "GET"},
+                {"trigger": {"body": {"url": "https://resolved.com"}}},
+            )
+        call_args = build.call_args
         assert call_args.kwargs["url"] == "https://resolved.com"
 
     @pytest.mark.asyncio
     async def test_http_node_error(self):
-        import httpx
+        def handler(request):
+            raise httpx.ConnectError("Connection refused")
 
-        mock_client = AsyncMock()
-        mock_client.request = AsyncMock(side_effect=httpx.ConnectError("Connection refused"))
-
-        node = HTTPNode(client=mock_client)
+        node = HTTPNode(client=_client(handler))
         result = await node.execute(
             {"url": "https://down.com", "method": "GET"},
             {},
@@ -322,16 +307,7 @@ class TestHTTPNode:
 
     @pytest.mark.asyncio
     async def test_http_node_text_response(self):
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.side_effect = ValueError("Not JSON")
-        mock_response.text = "plain text response"
-        mock_response.headers = {}
-
-        mock_client = AsyncMock()
-        mock_client.request = AsyncMock(return_value=mock_response)
-
-        node = HTTPNode(client=mock_client)
+        node = HTTPNode(client=_client(lambda r: httpx.Response(200, text="plain text response")))
         result = await node.execute({"url": "https://example.com", "method": "GET"}, {})
         assert result["body"] == "plain text response"
 
@@ -341,17 +317,11 @@ class TestHTTPNode:
 
     @pytest.mark.asyncio
     async def test_http_node_default_method(self):
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {}
-        mock_response.headers = {}
-
-        mock_client = AsyncMock()
-        mock_client.request = AsyncMock(return_value=mock_response)
-
-        node = HTTPNode(client=mock_client)
-        await node.execute({"url": "https://example.com"}, {})
-        call_args = mock_client.request.call_args
+        client = _client(lambda r: httpx.Response(200, json={}))
+        node = HTTPNode(client=client)
+        with patch.object(client, "build_request", wraps=client.build_request) as build:
+            await node.execute({"url": "https://example.com"}, {})
+        call_args = build.call_args
         assert call_args.kwargs["method"] == "GET"
 
 

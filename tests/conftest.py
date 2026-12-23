@@ -1,6 +1,7 @@
 """Shared test fixtures."""
 from __future__ import annotations
 
+import socket
 from typing import AsyncGenerator
 
 import pytest
@@ -21,6 +22,25 @@ def auth_opted_out(monkeypatch):
     """
     monkeypatch.setattr(settings, "api_key", "")
     monkeypatch.setattr(settings, "auth_disabled", True)
+    monkeypatch.setattr(settings, "http_allowed_hosts", [])
+
+
+@pytest.fixture
+def dns(monkeypatch) -> dict[str, list[str]]:
+    """Replace DNS so no test depends on the network. Add host -> addresses as needed."""
+    table = {
+        name: ["93.184.215.14"] for name in ("example.com", "resolved.com", "down.com")
+    }
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        addresses = table.get(name, [name] if name[:1].isdigit() or ":" in name else None)
+        if addresses is None:
+            raise socket.gaierror("unknown host")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in addresses]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    return table
 
 
 @pytest_asyncio.fixture
