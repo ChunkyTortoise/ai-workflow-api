@@ -1,3 +1,6 @@
+# Never deployed. Known gap: each service gets its own disk, so the worker cannot read
+# the API's SQLite database and execute-async would not work. Use a shared database
+# (for example Postgres) before deploying.
 services:
   - type: web
     name: ai-workflow-api
