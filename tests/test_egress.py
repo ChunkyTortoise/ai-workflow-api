@@ -135,6 +135,37 @@ async def test_redirects_are_returned_not_followed(dns):
     assert len(recorder.requests) == 1
 
 
+@pytest.mark.parametrize(
+    ("encoding", "content_type"),
+    [
+        ("utf-8", "application/json"),
+        ("utf-8-sig", "application/json"),
+        ("utf-16", "application/json"),
+        ("utf-8", "application/json; charset=iso-8859-1"),
+        ("iso-8859-1", "application/json; charset=iso-8859-1"),
+        ("utf-8", "application/json; charset=not-a-charset"),
+    ],
+)
+async def test_json_is_parsed_whatever_its_encoding(dns, encoding, content_type):
+    content = '{"score": 9, "name": "Zoë"}'.encode(encoding)
+    recorder = Recorder(
+        lambda r: httpx.Response(200, content=content, headers={"content-type": content_type})
+    )
+    result = await run(recorder, {"url": "http://example.com/"})
+    assert result["body"] == {"score": 9, "name": "Zoë"}
+
+
+async def test_text_that_is_not_json_uses_the_declared_charset(dns):
+    recorder = Recorder(
+        lambda r: httpx.Response(
+            200,
+            content="Zoë".encode("iso-8859-1"),
+            headers={"content-type": "text/plain; charset=iso-8859-1"},
+        )
+    )
+    assert (await run(recorder, {"url": "http://example.com/"}))["body"] == "Zoë"
+
+
 async def test_oversized_response_fails_the_step(dns, monkeypatch):
     monkeypatch.setattr(settings, "http_max_response_bytes", 10)
     recorder = Recorder(lambda r: httpx.Response(200, content=b"x" * 11))

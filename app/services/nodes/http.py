@@ -40,6 +40,10 @@ async def _read_capped(response: httpx.Response) -> bytes:
 
 def _decode(response: httpx.Response, content: bytes) -> Any:
     try:
+        return json.loads(content)  # detects UTF-8, UTF-16 and UTF-32, with or without a BOM
+    except ValueError:
+        pass
+    try:
         text = content.decode(response.charset_encoding or "utf-8", errors="replace")
     except LookupError:  # the server named a charset Python does not know
         text = content.decode("utf-8", errors="replace")
