@@ -1,231 +1,152 @@
 # AI Workflow API
 
-Define multi-step workflows in YAML, run them asynchronously on a queue, and watch each step's progress stream live over SSE.
+A backend for developers who want to define multi-step jobs (HTTP calls, Claude prompts,
+branches) in YAML, run them on a background worker, and watch each step finish over
+Server-Sent Events.
+
+![Live SSE progress for an async workflow run](docs/assets/sse-stream.gif)
+
+The GIF is a local run of `service_health_pipeline`, which needs no LLM: 6 steps, of
+which 5 run and 1 (the branch not taken) is skipped.
 
 [![Tests](https://github.com/ChunkyTortoise/ai-workflow-api/actions/workflows/ci.yml/badge.svg)](https://github.com/ChunkyTortoise/ai-workflow-api/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-blue?logo=python)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A FastAPI backend that turns a YAML file into a running workflow: an ARQ worker
-executes the steps off a Redis queue, and a client can subscribe to a run and
-receive `run_started`, per-step `step_completed`, and `run_completed` events as
-they happen.
-
-![Live SSE progress for an async workflow run](docs/assets/sse-stream.gif)
-
-*A real run of the no-LLM `service_health_pipeline`: `execute-async` queues the
-job, the worker streams step progress over SSE, the run completes in 6/6 steps.*
-
-There is no public hosted demo. The Quickstart below is the review path
-(and how the GIF was captured). Optional local UI: `streamlit run ui/app.py`.
-Interactive docs: `http://localhost:8000/docs` after uvicorn is up.
-
 ## Quickstart
 
-Run it locally (this is the path used to capture the GIF above):
+Needs Python 3.12 and Redis (`redis-server`, or Docker). No Anthropic key is needed for
+this demo. There is no hosted demo.
 
 ```bash
+git clone https://github.com/ChunkyTortoise/ai-workflow-api && cd ai-workflow-api
+python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env                       # local defaults; API key only needed for llm nodes
-redis-server &                             # or: docker run -p 6379:6379 redis:7-alpine
-uvicorn app.main:app &                     # API on :8000
-arq worker.worker.WorkerSettings &         # background worker
-python scripts/stream_demo.py              # registers the demo workflow, runs it, streams progress
+cp .env.example .env               # local settings, including AUTH_DISABLED=true
+redis-server --daemonize yes --save ''   # or: docker run -d -p 6379:6379 redis:7-alpine
+uvicorn app.main:app &             # API on :8000, docs at /docs
+arq worker.worker.WorkerSettings & # background worker
+python scripts/stream_demo.py      # register, run, stream progress
 ```
 
-`scripts/stream_demo.py` reproduces the GIF. To drive it by hand with `curl`
-(the stream replays the full log, so it works even after the run finishes):
+The same run by hand, with `curl` and `jq`:
 
 ```bash
-# register the demo workflow; note the returned id
 curl -sX POST localhost:8000/api/v1/workflows -H 'Content-Type: application/json' \
   -d "$(jq -n --rawfile y workflows/service_health_pipeline.yaml '{yaml_content:$y}')"
-# trigger it, capture the run id, then stream
-RUN=$(curl -sX POST localhost:8000/api/v1/runs/<workflow_id>/execute-async \
+# (409 if the demo script already registered it)
+WF=$(curl -s localhost:8000/api/v1/workflows | jq -r '.[] | select(.name=="service_health_pipeline").id')
+RUN=$(curl -sX POST localhost:8000/api/v1/runs/$WF/execute-async \
   -H 'Content-Type: application/json' -d '{"data":{}}' | jq -r .id)
 curl -N localhost:8000/api/v1/runs/$RUN/stream
 ```
 
-Docker alternative: `cp .env.example .env && docker compose up` brings up Redis,
-the API, and the worker together.
+With Docker Compose instead: `cp .env.example .env && docker compose up`.
 
-## Architecture
+## Safe defaults
 
-```mermaid
-graph LR
-    Client["Client: curl or httpx"]
+- Every `/api/v1` route needs an `X-API-Key` header matching `API_KEY`. With no key set,
+  requests are refused unless `AUTH_DISABLED=true`, which `.env.example` sets for local
+  use. `/health` and the mock `/demo` endpoint are open.
+- The `http` node only calls public addresses. Loopback, private, link-local, reserved and
+  cloud metadata addresses are refused unless the host is in `HTTP_ALLOWED_HOSTS`
+  (`.env.example` lists `localhost:8000` for the demo). It connects to the address it
+  checked, does not follow redirects, and caps response size (1,000,000 bytes) and time
+  (30 s).
+- In a URL, a placeholder at the very start supplies the base URL. Later ones are
+  percent-encoded. Header placeholders reject line breaks.
 
-    subgraph API["FastAPI app/main.py"]
-      WF["/api/v1/workflows<br/>create, list, get, delete"]
-      EXA["POST /api/v1/runs/:id/execute-async"]
-      STR["GET /api/v1/runs/:id/stream<br/>Server-Sent Events"]
-    end
-
-    POOL["ARQ pool: enqueue_job"]
-    REDIS[("Redis: queue,<br/>pub/sub, replay log")]
-    WORKER["ARQ worker<br/>execute_workflow_job"]
-
-    subgraph ENGINE["Workflow engine app/services"]
-      NR["node_registry"]
-      NR --> T["trigger"]
-      NR --> L["llm to Claude"]
-      NR --> C["condition"]
-      NR --> H["http"]
-      NR --> N["notify"]
-    end
-
-    DB[("SQLite: WorkflowRun,<br/>WorkflowStep")]
-
-    Client --> WF
-    Client --> EXA --> POOL --> REDIS --> WORKER
-    WORKER --> ENGINE
-    WORKER -->|publish and append| REDIS
-    WORKER --> DB
-    Client --> STR
-    STR -->|replay and tail| REDIS
-
-    classDef accent fill:#15803d,stroke:#14532d,color:#f0fdf4;
-    class WORKER,STR,REDIS accent;
-```
-
-The synchronous `POST /api/v1/runs/{id}/execute` runs a workflow inline and
-returns the final result. `execute-async` enqueues the job on the ARQ worker
-instead and returns a `run_id` immediately; the worker publishes progress to
-Redis (both live pub/sub and an appended replay log), and `/stream` replays that
-log from the start before tailing it, so a client that connects after a step (or
-after a fast run completes) still receives the full event sequence.
-
-## Measured metrics
-
-All numbers come from real local runs on this branch.
-
-| Metric | Value | Source |
-|--------|-------|--------|
-| Tests | 151 passing | `pytest tests/ -v` |
-| Coverage | 79.5% | `pytest --cov=app` (CI fails under 75%) |
-| Demo wall-clock | ~0.3s end-to-end in the GIF | no-LLM `service_health_pipeline` (6 steps); local Redis + worker |
-
-Wall-clock is for the no-LLM demo pipeline only. LLM steps are dominated by
-the model call. There is no committed latency bench script yet.
-
-## SSE event shape
-
-Each run emits a typed event sequence on `GET /api/v1/runs/{run_id}/stream`:
-
-```
-data: {"type": "run_started", "total_steps": 6, "status": "running"}
-data: {"type": "step_completed", "step_id": "fetch_health", "node_type": "http", "status": "completed", "steps_completed": 2, "total_steps": 6, "progress": 33}
-data: {"type": "run_completed", "status": "completed", "steps_completed": 6, "total_steps": 6}
-```
-
-## YAML workflows
-
-A workflow is plain YAML. Drop a `.yaml` into `workflows/`, register it via
-`POST /api/v1/workflows`, and it runs with no code changes.
+## Workflows
 
 ```yaml
-name: document_summary
-description: Fetch a document by URL, summarize with Claude, and email the report
-trigger:
-  type: webhook
-  path: /triggers/document_summary
+name: lead_qualification
+trigger: {type: webhook, path: /triggers/lead_qualification}
 steps:
-  - id: fetch_doc
-    type: http
-    method: GET
-    url: "{trigger.body.document_url}"
-  - id: summarize
+  - id: qualify
     type: llm
     model: claude-sonnet-4-6
-    prompt: |
-      Summarize this document with an executive summary, key findings,
-      and action items.
-
-      {fetch_doc.body}
-  - id: send_report
-    type: notify
-    channel: email
-    recipient: "{trigger.body.email}"
-    message: "{summarize.content}"
+    prompt: "Return JSON with score (1-10) and summary. Lead: {trigger.body}"
+  - id: check_qualified
+    type: condition
+    condition: "{qualify.parsed.score} >= 7"
+    on_true: notify_sales
+    on_false: send_nurture
+  - {id: notify_sales, type: notify, channel: slack, message: "{qualify.parsed.summary}"}
+  - {id: send_nurture, type: notify, channel: email, message: "Thanks for your interest."}
 ```
 
-Downstream steps read upstream output with `{step_id.field}` template syntax.
+| Node | What it does |
+|------|--------------|
+| `trigger` | Passes the webhook body and headers (minus credentials) into the run |
+| `llm` | Calls the Claude API; `parsed` holds the reply if it is JSON |
+| `condition` | Compares two values (`>=`, `<=`, `>`, `<`, `==`, `!=`) and picks a branch |
+| `http` | Makes an HTTP request, within the limits above |
+| `notify` | **Stub.** Logs the message. No email, Slack message or webhook is sent |
 
-### Node types
+Built in: `document_summary` (fetch, summarize, log the email it would send),
+`lead_qualification` (score, then log a Slack or nurture message), `support_triage`
+(triage, then log an escalation or queue message) and `service_health_pipeline` (the demo).
+The first three need `ANTHROPIC_API_KEY`.
 
-| Type | Purpose | Key config |
-|------|---------|------------|
-| `trigger` | Entry point, passes webhook data into context | `path` |
-| `llm` | Claude API call with a prompt template | `model`, `prompt`, `max_tokens` |
-| `condition` | Branch on an expression, jump to `on_true`/`on_false` | `condition`, `on_true`, `on_false` |
-| `http` | External HTTP request | `url`, `method`, `timeout` |
-| `notify` | Notification (email / Slack / webhook channels, currently stubbed to logs) | `channel`, `recipient`, `message` |
-
-### Built-in workflows
-
-| Workflow | Steps | Purpose |
-|----------|-------|---------|
-| `document_summary` | http → llm → notify | Fetch a URL, summarize with Claude, email the report |
-| `lead_qualification` | llm → condition → notify | Score a lead, route high scores to Slack, others to a nurture email |
-| `support_triage` | llm → condition → notify | Triage a ticket, escalate urgent ones, queue the rest |
-| `service_health_pipeline` | trigger → http → condition → notify → notify | No-LLM demo used for the SSE capture above |
-
-## API reference
-
-All workflow routes are under `/api/v1`.
+## API
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/health` | Health check |
-| `POST` | `/api/v1/workflows` | Register a workflow from `{ "yaml_content": ... }` |
-| `GET` | `/api/v1/workflows` | List workflows |
-| `GET` | `/api/v1/workflows/{id}` | Workflow detail with parsed steps |
-| `DELETE` | `/api/v1/workflows/{id}` | Delete a workflow |
-| `POST` | `/api/v1/runs/{workflow_id}/execute` | Run synchronously, return the final result |
-| `POST` | `/api/v1/runs/{workflow_id}/execute-async` | Enqueue on the worker, return `run_id` |
-| `POST` | `/api/v1/runs/trigger/{path}` | Trigger by a workflow's webhook path |
-| `GET` | `/api/v1/runs/{run_id}` | Run detail with per-step results |
-| `GET` | `/api/v1/runs` | List runs, filter by `workflow_id` / `status` |
-| `GET` | `/api/v1/runs/{run_id}/stream` | SSE progress stream (replays + tails) |
-| `POST` | `/demo` | Mock demo payload for local UI smoke (not a live LLM run) |
+| `POST`, `GET` | `/api/v1/workflows` | Register from `{"yaml_content": ...}`, or list |
+| `GET`, `DELETE` | `/api/v1/workflows/{id}` | Detail or delete |
+| `POST` | `/api/v1/runs/{workflow_id}/execute` | Run inside the request |
+| `POST` | `/api/v1/runs/{workflow_id}/execute-async` | Queue for the worker, return the run id |
+| `POST` | `/api/v1/runs/trigger/{path}` | Run by webhook path, inside the request |
+| `GET` | `/api/v1/runs`, `/api/v1/runs/{run_id}` | List runs, or one run with its steps |
+| `GET` | `/api/v1/runs/{run_id}/stream` | Progress events (replay, then follow) |
 
-## Tests
+## Design choices and limits
+
+```mermaid
+graph LR
+    C[Client] -->|execute-async| API[FastAPI]
+    API -->|enqueue| R[(Redis: queue and event log)]
+    R --> W[ARQ worker]
+    W -->|append events| R
+    W --> DB[(SQLite)]
+    C -->|stream| API
+    API -->|read log| R
+```
+
+**Why a queue.** The request returns at once, and a slow model call does not hold an API
+connection open.
+
+**Why a replay log and not only pub/sub.** Pub/sub drops messages sent while nobody is
+subscribed, and this demo can finish before the client connects. The stream reads a Redis
+list from the start, then checks it every 100 ms. The list expires 1 hour after the last
+event. (The worker also publishes to a pub/sub channel that the API does not use.)
+
+**If a worker dies mid-run.** ARQ keeps the job. Once its lock expires
+(`JOB_TIMEOUT_SECONDS` + 40, so 340 s by default) a running worker starts the run again
+from step 1. Steps that already finished run again, so anything with side effects has to be
+safe to repeat. A finished run is not executed again. A run that times out or raises is
+marked `failed`. After 5 attempts ARQ gives up and the run stays `running`.
+
+**Not built.**
+- Resuming from the last finished step, or a sweeper for stuck runs. A crash during
+  `execute` or `trigger` leaves that run `running`.
+- Real notification delivery.
+- A shared database server. SQLite means the API and worker must share a disk, which the
+  `render.yaml` blueprint does not provide. It has never been deployed.
+- Per-user accounts or rate limits. There is one shared API key.
+- The stream closes after 20 s without an event; reconnecting replays from the start.
+- A missing value in a condition compares as 0, for example when a model reply is not JSON.
+- Skipped steps are counted in progress but not stored with the run.
+
+## Development
 
 ```bash
-pytest tests/ -v    # 151 tests, fakeredis + respx, no live services required
+pytest tests/ --cov=app   # 230 tests, no Redis or API key needed; CI requires 75% coverage
+ruff check app/
+mypy app/ --ignore-missing-imports
 ```
 
-Config comes from a `.env` file (`cp .env.example .env`): `ANTHROPIC_API_KEY`
-for `llm` nodes, plus `REDIS_URL` and `DATABASE_URL`, which have local defaults.
-
-## Tech stack
-
-FastAPI · ARQ (async Redis queue) · Redis · SQLAlchemy async + SQLite ·
-Anthropic Claude SDK · sse-starlette · Python 3.12. Deployable via `render.yaml`
-(API + worker services) or `docker compose`.
-
-## Project structure
-
-```
-app/
-  main.py                 FastAPI app factory + lifespan (DB init, ARQ pool)
-  config.py               pydantic-settings (env-based)
-  models.py               async SQLAlchemy models (Workflow, WorkflowRun, WorkflowStep)
-  events.py               Redis pub/sub + replay log for SSE
-  routes/
-    workflows.py          workflow CRUD
-    runs.py               execute, execute-async, trigger, run list/detail
-    stream.py             SSE stream (replay + tail)
-  services/
-    workflow_engine.py    YAML parser, step executor, condition branching
-    node_registry.py      node-type registry
-    claude_client.py      Anthropic SDK wrapper
-    nodes/                trigger, llm, condition, http, notify
-worker/worker.py          ARQ worker: execute_workflow_job (publishes progress)
-workflows/                built-in YAML workflows
-scripts/stream_demo.py    SSE demo used for the GIF
-tests/                    151 tests
-```
+Optional UI: `pip install -r requirements-ui.txt && streamlit run ui/app.py`.
 
 ## License
 
