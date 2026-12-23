@@ -13,8 +13,13 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./workflow.db"
     redis_url: str = "redis://localhost:6379/0"
 
-    # Auth
+    # LLM
     anthropic_api_key: str = ""
+
+    # Auth: routes under /api/v1 need X-API-Key to match api_key. With no key set they
+    # are refused, unless auth_disabled opts out (local development only).
+    api_key: str = ""
+    auth_disabled: bool = False
 
     # API
     cors_origins: List[str] = ["http://localhost:3000"]

@@ -16,7 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Workflow, get_db
 from app.services.workflow_engine import WorkflowDefinition
 
-router = APIRouter(prefix="/workflows", tags=["workflows"])
+router = APIRouter(
+    prefix="/workflows", tags=["workflows"], dependencies=[Depends(require_api_key)]
+)
 
 
 class WorkflowCreate(BaseModel):
@@ -43,7 +45,6 @@ class WorkflowDetail(WorkflowResponse):
 async def create_workflow(
     body: WorkflowCreate,
     db: AsyncSession = Depends(get_db),
-    _: str = Depends(require_api_key),
 ) -> Workflow:
     """Create a workflow from YAML definition."""
     try:
@@ -111,7 +112,6 @@ async def get_workflow(
 async def delete_workflow(
     workflow_id: str,
     db: AsyncSession = Depends(get_db),
-    _: str = Depends(require_api_key),
 ) -> Response:
     """Delete a workflow."""
     result = await db.execute(select(Workflow).where(Workflow.id == workflow_id))

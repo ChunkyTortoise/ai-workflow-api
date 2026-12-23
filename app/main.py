@@ -31,6 +31,11 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Application lifespan: startup and shutdown."""
     logger.info("AI Workflow API starting up...")
+    if not settings.api_key:
+        if settings.auth_disabled:
+            logger.warning("AUTH_DISABLED=true and no API_KEY: /api/v1 routes are open")
+        else:
+            logger.warning("No API_KEY configured: /api/v1 routes will refuse every request")
     await init_db()
     app.state.arq_pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
     yield

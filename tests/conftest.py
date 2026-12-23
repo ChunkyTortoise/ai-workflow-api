@@ -9,7 +9,18 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.config import settings
 from app.models import Base, get_db
+
+
+@pytest.fixture(autouse=True)
+def auth_opted_out(monkeypatch):
+    """Route tests run with the explicit opt-out; tests/test_auth.py covers auth itself.
+
+    Set here so a developer's local .env cannot change the outcome of the suite.
+    """
+    monkeypatch.setattr(settings, "api_key", "")
+    monkeypatch.setattr(settings, "auth_disabled", True)
 
 
 @pytest_asyncio.fixture
