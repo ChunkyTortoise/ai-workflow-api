@@ -254,7 +254,7 @@ Each file is self-contained and usable as a template. Copy and modify for your u
 2. Register any new environment variables in `.env.example`
 3. Test locally: `POST /workflows/run` with a sample payload
 4. Add an integration test in `tests/test_workflows/`
-5. Run `pytest tests/` — all 148 tests must pass before deploying
+5. Run `pytest tests/` — all 243 tests must pass before deploying
 
 ---
 
