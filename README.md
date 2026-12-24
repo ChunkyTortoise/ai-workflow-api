@@ -23,7 +23,7 @@ git clone https://github.com/ChunkyTortoise/ai-workflow-api && cd ai-workflow-ap
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env               # local settings, including AUTH_DISABLED=true
-redis-server --daemonize yes --save ''   # or: docker run -d -p 6379:6379 redis:7-alpine
+redis-server --daemonize yes --save ''   # or: docker run -d -p 127.0.0.1:6379:6379 redis:7-alpine
 uvicorn app.main:app &             # API on :8000, docs at /docs
 arq worker.worker.WorkerSettings & # background worker
 python scripts/stream_demo.py      # register, run, stream progress

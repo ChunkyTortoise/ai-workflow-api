@@ -15,7 +15,7 @@ services:
       sizeGB: 1
     envVars:
       - key: DATABASE_URL
-        value: sqlite+aiosqlite:///data/workflow.db
+        value: sqlite+aiosqlite:////data/workflow.db
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -40,7 +40,7 @@ services:
       sizeGB: 1
     envVars:
       - key: DATABASE_URL
-        value: sqlite+aiosqlite:///data/workflow.db
+        value: sqlite+aiosqlite:////data/workflow.db
       - key: REDIS_URL
         fromService:
           type: keyvalue

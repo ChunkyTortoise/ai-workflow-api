@@ -59,6 +59,8 @@ async def _send(
     url: httpx.URL,
     addresses: list[str] | None,
     headers: dict[str, str],
+    timeout: float,
+    deadline: float,
     **request_options: Any,
 ) -> httpx.Response:
     """Send to one of the checked addresses, so a second DNS lookup cannot swap the target.
@@ -72,11 +74,18 @@ async def _send(
             target = url.copy_with(host=address)
             sent_headers["Host"] = url.netloc.decode("ascii")
             extensions["sni_hostname"] = url.raw_host.decode("ascii")
+        # An address that is not the last gets half of the time left to connect, so one
+        # that never answers leaves time for the next, and a slow host still connects
+        # however many addresses it has. The caller's deadline bounds the total.
+        connect = timeout
+        if index < len(targets) - 1:
+            connect = max(deadline - asyncio.get_running_loop().time(), 0.0) / 2
         request = client.build_request(
             method=method,
             url=target,
             headers=sent_headers,
             extensions=extensions,
+            timeout=httpx.Timeout(timeout, connect=connect),
             **request_options,
         )
         try:
@@ -133,19 +142,19 @@ class HTTPNode:
         should_close = self._client is None
 
         try:
-            async with asyncio.timeout(timeout):
+            deadline = asyncio.get_running_loop().time() + timeout
+            async with asyncio.timeout_at(deadline):
                 addresses = await checked_addresses(url)
-                # Share the deadline, or one address that never answers uses all of it.
-                connect_timeout = timeout / len(addresses or [None])
                 response = await _send(
                     client,
                     method,
                     url,
                     addresses,
                     headers,
+                    timeout,
+                    deadline,
                     content=body if isinstance(body, str) else None,
                     json=body if isinstance(body, dict) else None,
-                    timeout=httpx.Timeout(timeout, connect=connect_timeout),
                 )
                 try:
                     content = await _read_capped(response)

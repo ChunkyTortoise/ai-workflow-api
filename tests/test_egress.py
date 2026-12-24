@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import httpx
 import pytest
@@ -108,6 +109,34 @@ async def test_a_single_address_gets_the_whole_timeout_to_connect(dns):
     recorder = Recorder()
     await run(recorder, {"url": "http://example.com/", "timeout": 7})
     assert recorder.requests[0].extensions["timeout"]["connect"] == 7
+
+
+async def test_a_slow_host_with_many_addresses_still_connects(dns):
+    dns["slow.test"] = [f"93.184.215.{n}" for n in range(14, 22)]
+    needed = 0.2  # seconds to connect: more than an eighth of the timeout, under half
+
+    async def respond(request):
+        allowed = request.extensions["timeout"]["connect"]
+        await asyncio.sleep(min(allowed, needed))
+        if allowed < needed:
+            raise httpx.ConnectTimeout("too slow")
+        return httpx.Response(200, json={})
+
+    result = await run(respond, {"url": "http://slow.test/", "timeout": 1})
+    assert result["status_code"] == 200
+
+
+async def test_addresses_that_never_answer_stay_within_the_timeout(dns):
+    dns["dead.test"] = [f"93.184.215.{n}" for n in range(14, 22)]
+
+    async def respond(request):
+        await asyncio.sleep(request.extensions["timeout"]["connect"])
+        raise httpx.ConnectTimeout("no answer")
+
+    started = time.monotonic()
+    result = await run(respond, {"url": "http://dead.test/", "timeout": 0.4})
+    assert result["status_code"] == 0
+    assert time.monotonic() - started < 1.0
 
 
 @pytest.mark.parametrize("entry", ["localhost:8000", "localhost"])
