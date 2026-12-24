@@ -1,7 +1,19 @@
 """Conditional branch node."""
 from __future__ import annotations
 
+import operator
+from collections.abc import Callable
 from typing import Any
+
+# Two-character operators come first so ">=" is not read as ">".
+_OPERATORS: dict[str, Callable[[Any, Any], Any]] = {
+    ">=": operator.ge,
+    "<=": operator.le,
+    "!=": operator.ne,
+    "==": operator.eq,
+    ">": operator.gt,
+    "<": operator.lt,
+}
 
 
 def _resolve_value(ref: str, context: dict[str, Any]) -> Any:
@@ -25,8 +37,7 @@ def _evaluate_condition(condition: str, context: dict[str, Any]) -> bool:
     Supports: >=, <=, >, <, ==, !=
     Example: "{qualify.score} >= 7"
     """
-    operators = [">=", "<=", "!=", "==", ">", "<"]
-    for op in operators:
+    for op in _OPERATORS:
         if op in condition:
             parts = condition.split(op, 1)
             if len(parts) == 2:
@@ -47,18 +58,7 @@ def _evaluate_condition(condition: str, context: dict[str, Any]) -> bool:
                 except (ValueError, TypeError):
                     right = str(right) if right is not None else ""
 
-                if op == ">=":
-                    return left >= right
-                elif op == "<=":
-                    return left <= right
-                elif op == ">":
-                    return left > right
-                elif op == "<":
-                    return left < right
-                elif op == "==":
-                    return left == right
-                elif op == "!=":
-                    return left != right
+                return bool(_OPERATORS[op](left, right))
 
     # Default: truthy check on resolved value
     val = _resolve_value(condition, context)

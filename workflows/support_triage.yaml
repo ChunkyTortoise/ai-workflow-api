@@ -1,5 +1,7 @@
 name: support_triage
-description: Triage support tickets by sentiment and priority using AI
+description: >-
+  Triage a support ticket with Claude, then escalate or queue it. The notify steps are
+  stubs: they log the Slack message or email and send nothing.
 trigger:
   type: webhook
   path: /triggers/support_triage
@@ -21,7 +23,7 @@ steps:
       Body: {trigger.body.message}
   - id: check_urgent
     type: condition
-    condition: "{analyze.priority} <= 2"
+    condition: "{analyze.parsed.priority} <= 2"
     on_true: escalate
     on_false: route_normal
   - id: escalate
@@ -29,18 +31,18 @@ steps:
     channel: slack
     recipient: "#support-urgent"
     message: |
-      URGENT ticket ({analyze.category}):
-      {analyze.summary}
-      Sentiment: {analyze.sentiment}
-      Suggested response: {analyze.suggested_response}
+      URGENT ticket ({analyze.parsed.category}):
+      {analyze.parsed.summary}
+      Sentiment: {analyze.parsed.sentiment}
+      Suggested response: {analyze.parsed.suggested_response}
   - id: route_normal
     type: notify
     channel: email
     recipient: "support-queue@company.com"
-    subject: "[{analyze.category}] {analyze.summary}"
+    subject: "[{analyze.parsed.category}] {analyze.parsed.summary}"
     message: |
       New ticket routed to queue:
-      Priority: {analyze.priority}
-      Category: {analyze.category}
-      Summary: {analyze.summary}
-      Suggested response: {analyze.suggested_response}
+      Priority: {analyze.parsed.priority}
+      Category: {analyze.parsed.category}
+      Summary: {analyze.parsed.summary}
+      Suggested response: {analyze.parsed.suggested_response}

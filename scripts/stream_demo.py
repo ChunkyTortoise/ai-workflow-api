@@ -9,6 +9,7 @@ ARQ worker publishes it.
 Usage:
     python scripts/stream_demo.py            # uses http://127.0.0.1:8000
     API_URL=http://host:8000 python scripts/stream_demo.py
+    API_KEY=... python scripts/stream_demo.py  # when the API requires a key
 """
 from __future__ import annotations
 
@@ -29,10 +30,29 @@ def bar(pct: int, width: int = 10) -> str:
     return "[" + "#" * filled + "." * (width - filled) + f"] {pct:3d}%"
 
 
+def wait_for_api(client: httpx.Client, seconds: float = 15.0) -> bool:
+    """Poll /health so the demo can be started right after `uvicorn app.main:app &`."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            if client.get("/health").status_code == 200:
+                return True
+        except httpx.TransportError:
+            pass
+        time.sleep(0.25)
+    return False
+
+
 def main() -> int:
     yaml_content = WORKFLOW.read_text()
 
-    with httpx.Client(base_url=API_URL, timeout=30.0) as c:
+    api_key = os.environ.get("API_KEY", "")
+    headers = {"X-API-Key": api_key} if api_key else {}
+    with httpx.Client(base_url=API_URL, headers=headers, timeout=30.0) as c:
+        if not wait_for_api(c):
+            print(f"no API answering at {API_URL}; is uvicorn running?")
+            return 1
+
         reg = c.post("/api/v1/workflows", json={"yaml_content": yaml_content})
         if reg.status_code == 201:
             wf_id = reg.json()["id"]

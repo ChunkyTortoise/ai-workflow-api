@@ -1,3 +1,6 @@
+# Never deployed. Known gap: each service gets its own disk, so the worker cannot read
+# the API's SQLite database and execute-async would not work. Use a shared database
+# (for example Postgres) before deploying.
 services:
   - type: web
     name: ai-workflow-api
@@ -12,13 +15,15 @@ services:
       sizeGB: 1
     envVars:
       - key: DATABASE_URL
-        value: sqlite+aiosqlite:///data/workflow.db
+        value: sqlite+aiosqlite:////data/workflow.db
       - key: REDIS_URL
         fromService:
           type: keyvalue
           name: workflow-redis
           property: connectionString
       - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: API_KEY
         sync: false
       - key: LOG_LEVEL
         value: INFO
@@ -35,7 +40,7 @@ services:
       sizeGB: 1
     envVars:
       - key: DATABASE_URL
-        value: sqlite+aiosqlite:///data/workflow.db
+        value: sqlite+aiosqlite:////data/workflow.db
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -47,6 +52,4 @@ services:
   - type: keyvalue
     name: workflow-redis
     plan: standard
-    ipAllowList:
-      - source: 0.0.0.0/0
-        description: allow all (internal only via Render private network)
+    ipAllowList: [] # no external connections; services reach it over the private network

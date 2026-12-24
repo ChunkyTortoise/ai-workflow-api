@@ -1,5 +1,7 @@
 name: document_summary
-description: Fetch a document by URL, summarize with AI, and email the report
+description: >-
+  Fetch a document by URL and summarize it with Claude. The email step is a stub: it
+  logs the report and sends nothing.
 trigger:
   type: webhook
   path: /triggers/document_summary

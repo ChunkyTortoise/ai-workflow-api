@@ -8,9 +8,10 @@ import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends
 from sse_starlette.sse import EventSourceResponse
 
+from app.auth import require_api_key
 from app.events import _log_key
 
-router = APIRouter(tags=["streaming"])
+router = APIRouter(tags=["streaming"], dependencies=[Depends(require_api_key)])
 
 # Stop tailing a run that has produced no new event for this long (a guard
 # against a stream left open on a crashed or abandoned run).

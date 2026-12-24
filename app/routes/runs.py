@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app.auth import require_api_key
+from app.auth import CREDENTIAL_HEADERS, require_api_key
 from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Workflow, WorkflowRun, WorkflowStep, get_db
 from app.services.workflow_engine import WorkflowDefinition, WorkflowEngine
 
-router = APIRouter(prefix="/runs", tags=["runs"])
+router = APIRouter(prefix="/runs", tags=["runs"], dependencies=[Depends(require_api_key)])
 
 
 class RunResponse(BaseModel):
@@ -50,7 +50,6 @@ async def execute_workflow(
     workflow_id: str,
     body: TriggerBody,
     db: AsyncSession = Depends(get_db),
-    _: str = Depends(require_api_key),
 ) -> dict[str, Any]:
     """Execute a workflow and return the run result."""
     result = await db.execute(select(Workflow).where(Workflow.id == workflow_id))
@@ -123,7 +122,6 @@ async def execute_workflow_async(
     request: Request,
     db: AsyncSession = Depends(get_db),
     pool=Depends(get_arq_pool),
-    _: str = Depends(require_api_key),
 ) -> dict[str, Any]:
     """Enqueue a workflow for asynchronous execution by the ARQ worker.
 
@@ -247,7 +245,6 @@ async def trigger_webhook(
     path: str,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    _: str = Depends(require_api_key),
 ) -> dict[str, Any]:
     """Trigger a workflow by its webhook path."""
     trigger_path = f"/triggers/{path}"
@@ -293,7 +290,8 @@ async def trigger_webhook(
         run.steps_completed = completed
         await db.commit()
 
-    trigger_data = {"body": body, "headers": dict(request.headers)}
+    headers = {k: v for k, v in request.headers.items() if k not in CREDENTIAL_HEADERS}
+    trigger_data = {"body": body, "headers": headers}
     results = await engine.execute_workflow(definition, trigger_data, on_step_complete)
 
     failed = any(r.status == "failed" for r in results)
