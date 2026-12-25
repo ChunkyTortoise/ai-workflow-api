@@ -15,7 +15,7 @@ YAML-driven workflow engine with 5 node types: trigger / llm / condition / http 
 Not yet deployed. Blueprint: `render.yaml`. Target: Render (2 services: API + worker).
 
 ## Test
-```pytest tests/  # 243 tests```
+```pytest tests/```
 
 ## Key Env
 ANTHROPIC_API_KEY, REDIS_URL, API_KEY, DATABASE_URL

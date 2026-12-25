@@ -235,6 +235,26 @@ class TestRunRoutes:
         assert data["status"] in ("completed", "failed")
 
     @pytest.mark.asyncio
+    async def test_failed_step_marks_the_run_failed(self, client: AsyncClient):
+        yaml_content = """
+name: failing
+trigger: {type: webhook, path: /triggers/failing}
+steps:
+  - {id: receive, type: trigger}
+  - {id: broken, type: no_such_node}
+  - {id: tell, type: notify, channel: log, message: hi}
+"""
+        create_resp = await client.post("/api/v1/workflows", json={"yaml_content": yaml_content})
+        wf_id = create_resp.json()["id"]
+
+        response = await client.post(f"/api/v1/runs/{wf_id}/execute", json={"data": {}})
+        data = response.json()
+        assert data["status"] == "failed"
+        assert data["error_message"].startswith("Step 'broken' failed:")
+        assert data["steps_completed"] == 2
+        assert data["completed_at"] is not None
+
+    @pytest.mark.asyncio
     async def test_webhook_trigger(self, client: AsyncClient):
         await client.post(
             "/api/v1/workflows",
