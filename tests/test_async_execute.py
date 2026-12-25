@@ -88,7 +88,7 @@ async def test_worker_publishes_event_sequence(db_engine, monkeypatch):
         {"redis": fake_redis}, run_id, MINIMAL_YAML, {"body": {}, "headers": {}}
     )
 
-    published = [json.loads(call.args[1]) for call in fake_redis.publish.await_args_list]
+    published = [json.loads(call.args[1]) for call in fake_redis.rpush.await_args_list]
     types = [e["type"] for e in published]
     assert types[0] == "run_started"
     assert "step_completed" in types
