@@ -93,17 +93,9 @@ class TestEventPublishing:
     """Test event publishing helpers."""
 
     @pytest.mark.asyncio
-    async def test_publish_event_structure(self):
-        """Verify event dict structure is correct."""
-        from app.events import _channel_name
-
-        channel = _channel_name("run-123")
-        assert channel == "run:run-123:events"
-
-    @pytest.mark.asyncio
     async def test_publish_event_with_mock_redis(self):
-        """Verify publish_event calls Redis correctly."""
-        from app.events import publish_event
+        """The event is appended to the run's log, and the log expires."""
+        from app.events import LOG_TTL_SECONDS, publish_event
 
         mock_redis = AsyncMock()
         await publish_event(mock_redis, "run-123", {
@@ -111,9 +103,9 @@ class TestEventPublishing:
             "step_id": "s1",
             "status": "completed",
         })
-        mock_redis.publish.assert_called_once()
-        call_args = mock_redis.publish.call_args
-        assert "run:run-123:events" in call_args[0]
+        mock_redis.rpush.assert_awaited_once()
+        assert mock_redis.rpush.await_args[0][0] == "run:run-123:log"
+        mock_redis.expire.assert_awaited_once_with("run:run-123:log", LOG_TTL_SECONDS)
 
     @pytest.mark.asyncio
     async def test_publish_event_adds_timestamp(self):
@@ -124,17 +116,10 @@ class TestEventPublishing:
 
         mock_redis = AsyncMock()
         await publish_event(mock_redis, "run-1", {"type": "test"})
-        call_args = mock_redis.publish.call_args
+        call_args = mock_redis.rpush.call_args
         data = json.loads(call_args[0][1])
         assert "timestamp" in data
         assert "run_id" in data
-
-    @pytest.mark.asyncio
-    async def test_channel_name_format(self):
-        from app.events import _channel_name
-
-        assert _channel_name("abc") == "run:abc:events"
-        assert _channel_name("123-456") == "run:123-456:events"
 
 
 class TestWorkerSettings:

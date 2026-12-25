@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.events import publish_event
 from app.models import WorkflowRun, WorkflowStep, async_session
-from app.services.workflow_engine import WorkflowDefinition, WorkflowEngine
+from app.services.run_execution import execute_run
+from app.services.workflow_engine import StepResult, WorkflowDefinition
 
 logger = logging.getLogger(__name__)
 
@@ -86,8 +87,8 @@ async def execute_workflow_job(
                 if isinstance(e, TimeoutError)
                 else f"Run aborted: {type(e).__name__}"
             )
+            run.completed_at = datetime.now(UTC)
 
-        run.completed_at = datetime.now(UTC)
         await db.commit()
         await publish_event(redis, run_id, _terminal_event(run))
         return _summary(run)
@@ -117,23 +118,9 @@ async def _run_steps(
         "total_steps": len(definition.steps),
     })
 
-    async def on_step_complete(
-        step_id: str, completed: int, total: int, step_result: Any
+    async def publish_step(
+        step_id: str, completed: int, total: int, step_result: StepResult
     ) -> None:
-        step_record = WorkflowStep(
-            run_id=run_id,
-            step_id=step_id,
-            node_type=step_result.node_type,
-            status=step_result.status,
-            output_data=step_result.output,
-            error_message=step_result.error,
-            started_at=datetime.now(UTC),
-            completed_at=datetime.now(UTC),
-        )
-        db.add(step_record)
-        run.steps_completed = completed
-        await db.commit()
-
         await publish_event(redis, run_id, {
             "type": "step_completed",
             "step_id": step_id,
@@ -144,14 +131,7 @@ async def _run_steps(
             "progress": int((completed / total) * 100) if total > 0 else 0,
         })
 
-    results = await WorkflowEngine().execute_workflow(definition, trigger_data, on_step_complete)
-
-    failed_steps = [r for r in results if r.status == "failed"]
-    run.status = "failed" if failed_steps else "completed"
-    if failed_steps:
-        run.error_message = (
-            f"Step '{failed_steps[0].step_id}' failed: {failed_steps[0].error}"
-        )
+    await execute_run(db, run, definition, trigger_data, publish_step)
 
 
 async def startup(ctx: dict[str, Any]) -> None:

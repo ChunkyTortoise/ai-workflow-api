@@ -48,7 +48,7 @@ async def load(sessions, run_id):
 
 
 def events(redis) -> list[str]:
-    return [json.loads(c.args[1])["type"] for c in redis.publish.await_args_list]
+    return [json.loads(c.args[1])["type"] for c in redis.rpush.await_args_list]
 
 
 @pytest.mark.parametrize(("status", "event"), [("completed", "run_completed"),

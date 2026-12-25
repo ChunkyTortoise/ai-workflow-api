@@ -12,7 +12,8 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Workflow, WorkflowRun, WorkflowStep, get_db
-from app.services.workflow_engine import WorkflowDefinition, WorkflowEngine
+from app.services.run_execution import execute_run
+from app.services.workflow_engine import WorkflowDefinition
 
 router = APIRouter(prefix="/runs", tags=["runs"], dependencies=[Depends(require_api_key)])
 
@@ -71,34 +72,8 @@ async def execute_workflow(
     await db.commit()
     await db.refresh(run)
 
-    # Execute workflow synchronously (for simplicity; worker handles async)
-    engine = WorkflowEngine()
-
-    async def on_step_complete(step_id: str, completed: int, total: int, step_result: Any) -> None:
-        step_record = WorkflowStep(
-            run_id=run.id,
-            step_id=step_id,
-            node_type=step_result.node_type,
-            status=step_result.status,
-            output_data=step_result.output,
-            error_message=step_result.error,
-            started_at=datetime.now(timezone.utc),
-            completed_at=datetime.now(timezone.utc),
-        )
-        db.add(step_record)
-        run.steps_completed = completed
-        await db.commit()
-
     trigger_data = {"body": body.data, "headers": {}}
-    results = await engine.execute_workflow(definition, trigger_data, on_step_complete)
-
-    # Update run status
-    failed = any(r.status == "failed" for r in results)
-    run.status = "failed" if failed else "completed"
-    run.completed_at = datetime.now(timezone.utc)
-    if failed:
-        failed_steps = [r for r in results if r.status == "failed"]
-        run.error_message = f"Step '{failed_steps[0].step_id}' failed: {failed_steps[0].error}"
+    await execute_run(db, run, definition, trigger_data)
     await db.commit()
     await db.refresh(run)
 
@@ -273,33 +248,9 @@ async def trigger_webhook(
     await db.commit()
     await db.refresh(run)
 
-    engine = WorkflowEngine()
-
-    async def on_step_complete(step_id: str, completed: int, total: int, step_result: Any) -> None:
-        step_record = WorkflowStep(
-            run_id=run.id,
-            step_id=step_id,
-            node_type=step_result.node_type,
-            status=step_result.status,
-            output_data=step_result.output,
-            error_message=step_result.error,
-            started_at=datetime.now(timezone.utc),
-            completed_at=datetime.now(timezone.utc),
-        )
-        db.add(step_record)
-        run.steps_completed = completed
-        await db.commit()
-
     headers = {k: v for k, v in request.headers.items() if k not in CREDENTIAL_HEADERS}
     trigger_data = {"body": body, "headers": headers}
-    results = await engine.execute_workflow(definition, trigger_data, on_step_complete)
-
-    failed = any(r.status == "failed" for r in results)
-    run.status = "failed" if failed else "completed"
-    run.completed_at = datetime.now(timezone.utc)
-    if failed:
-        failed_steps = [r for r in results if r.status == "failed"]
-        run.error_message = f"Step '{failed_steps[0].step_id}' failed: {failed_steps[0].error}"
+    await execute_run(db, run, definition, trigger_data)
     await db.commit()
 
     return {

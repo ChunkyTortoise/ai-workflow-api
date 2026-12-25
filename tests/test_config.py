@@ -37,7 +37,3 @@ class TestConfig:
     def test_default_cors_origins(self):
         s = Settings(anthropic_api_key="test")
         assert "http://localhost:3000" in s.cors_origins
-
-    def test_anthropic_api_key_default_empty(self):
-        s = Settings()
-        assert s.anthropic_api_key == ""

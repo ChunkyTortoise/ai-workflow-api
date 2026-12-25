@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 from httpx import AsyncClient
 
+from app.services.claude_client import ClaudeClient
 from tests.conftest import MINIMAL_WORKFLOW_YAML, SAMPLE_WORKFLOW_YAML
 
 
@@ -217,8 +218,12 @@ class TestRunRoutes:
         assert response.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_execute_sample_workflow(self, client: AsyncClient):
-        """Test the multi-step sample workflow with mocked LLM."""
+    async def test_execute_sample_workflow(self, client: AsyncClient, monkeypatch):
+        """The model's reply reaches the notify step."""
+        async def complete(self, **kwargs):
+            return {"content": "Hello, Test User", "usage": {}, "model": kwargs["model"]}
+
+        monkeypatch.setattr(ClaudeClient, "complete", complete)
         create_resp = await client.post(
             "/api/v1/workflows",
             json={"yaml_content": SAMPLE_WORKFLOW_YAML},
@@ -231,8 +236,31 @@ class TestRunRoutes:
         )
         assert response.status_code == 201
         data = response.json()
-        # LLM node will use mock client (no API key configured)
-        assert data["status"] in ("completed", "failed")
+        assert data["status"] == "completed"
+
+        detail = (await client.get(f"/api/v1/runs/{data['id']}")).json()
+        outputs = {s["step_id"]: s["output_data"] for s in detail["steps"]}
+        assert outputs["step3"]["message"] == "Result: Hello, Test User"
+
+    @pytest.mark.asyncio
+    async def test_failed_step_marks_the_run_failed(self, client: AsyncClient):
+        yaml_content = """
+name: failing
+trigger: {type: webhook, path: /triggers/failing}
+steps:
+  - {id: receive, type: trigger}
+  - {id: broken, type: no_such_node}
+  - {id: tell, type: notify, channel: log, message: hi}
+"""
+        create_resp = await client.post("/api/v1/workflows", json={"yaml_content": yaml_content})
+        wf_id = create_resp.json()["id"]
+
+        response = await client.post(f"/api/v1/runs/{wf_id}/execute", json={"data": {}})
+        data = response.json()
+        assert data["status"] == "failed"
+        assert data["error_message"].startswith("Step 'broken' failed:")
+        assert data["steps_completed"] == 2
+        assert data["completed_at"] is not None
 
     @pytest.mark.asyncio
     async def test_webhook_trigger(self, client: AsyncClient):
