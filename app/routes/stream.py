@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 from sse_starlette.sse import EventSourceResponse
 
 from app.auth import require_api_key
-from app.events import _log_key
+from app.events import log_key
 
 router = APIRouter(tags=["streaming"], dependencies=[Depends(require_api_key)])
 
@@ -39,13 +39,13 @@ async def stream_run_events(
     the full sequence: run_started, step_completed (with progress %), and
     run_completed / run_failed.
     """
-    log_key = _log_key(run_id)
+    key = log_key(run_id)
 
     async def event_generator():
         seen = 0
         idle = 0.0
         while idle < IDLE_TIMEOUT_SECONDS:
-            events = await redis.lrange(log_key, seen, -1)
+            events = await redis.lrange(key, seen, -1)
             if events:
                 idle = 0.0
                 for raw in events:

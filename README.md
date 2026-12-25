@@ -116,10 +116,10 @@ graph LR
 **Why a queue.** The request returns at once, and a slow model call does not hold an API
 connection open.
 
-**Why a replay log and not only pub/sub.** Pub/sub drops messages sent while nobody is
+**Why a replay log and not pub/sub.** Pub/sub drops messages sent while nobody is
 subscribed, and this demo can finish before the client connects. The stream reads a Redis
 list from the start, then checks it every 100 ms. The list expires 1 hour after the last
-event. (The worker also publishes to a pub/sub channel that the API does not use.)
+event.
 
 **If a worker dies mid-run.** ARQ keeps the job. Once its lock expires
 (`JOB_TIMEOUT_SECONDS` + 40, so 340 s by default) a running worker starts the run again
